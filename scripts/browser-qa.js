@@ -1,10 +1,11 @@
-import {chromium} from 'playwright';
+import {chromium,firefox} from 'playwright';
 import {mkdir,readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import {newGame,advance,bestOrder,action} from '../src/world.js';
 const origin=process.argv[2]??'http://localhost:4173/';
 const output=process.argv[3]??'qa-output/local';
 await mkdir(output,{recursive:true});
-const browser=await chromium.launch({channel:process.env.CHROMIUM_CHANNEL||'chrome',headless:true});
+const browser=process.env.BROWSER_ENGINE==='firefox' ? await firefox.launch() : await chromium.launch({channel:process.env.CHROMIUM_CHANNEL||'chrome',headless:true});
 try{
  const context=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',acceptDownloads:true});
  const page=await context.newPage();
@@ -77,6 +78,8 @@ try{
  await ui('load').click();
  await page.getByText('다른 창에 더 새 기록이 있습니다.',{exact:false}).waitFor();
  await other.close();
+ await ui('open-pause').click();await ui('title').click();await ui('resume').click();
+ await page.waitForFunction(()=>document.querySelector('.round-info strong').textContent.startsWith('3'));
  for(const [width,height] of [[1920,1080],[1280,720],[1024,600],[800,500],[640,400],[480,360]]){
   await page.setViewportSize({width,height});await fit();await page.waitForTimeout(75);
   for(const sel of ['.topbar','#round','.bottom-left','#inspector','#outlook']){
@@ -98,9 +101,27 @@ try{
  for(let i=0;i<36&&!(await page.getByRole('dialog').count());i++){await ui('advance').click();await page.waitForTimeout(100);}
  await page.getByRole('dialog').waitFor();
  await snap('08-campaign-result');
- await ui('title').click();
- await ui('resume').click();
- await page.waitForFunction(()=>document.querySelector('.round-info strong').textContent.startsWith('3'));
+ await ui('title').click();await ui('resume').click();await page.getByRole('dialog').waitFor();
+ // Continue a normally simulated campaign just before its final legacy check.
+ const candidate=newGame({faction:0,map:0,seed:1,site:1});
+ let beforeVictory;
+ while(!candidate.ended){
+  for(let i=0;i<3;i++){
+   const order=bestOrder(candidate,candidate.player);
+   if(order)action(candidate,candidate.player,order,true);
+  }
+  beforeVictory=structuredClone(candidate);advance(candidate);
+ }
+ assert.equal(candidate.ended.winner,0);
+ await page.getByRole('button',{name:'닫기',exact:true}).click();
+ await ui('open-pause').click();
+ const winnerFile=page.waitForEvent('filechooser');await ui('import').click();
+ await (await winnerFile).setFiles({name:'winning-chronicle.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({game:'tidal-chronicle',state:beforeVictory}))});
+ await page.getByText('기록을 불러왔습니다.').waitFor();
+ await ui('advance').click();
+ await page.getByRole('heading',{name:candidate.ended.title}).waitFor();
+ assert((await page.locator('.result-hero').textContent()).includes('승리'));
+ await snap('09-campaign-victory');
  assert.deepEqual(errors,[]);
  console.log('Browser QA passed',await browser.version(),origin,output);
 }finally{await browser.close();}
