@@ -48,19 +48,28 @@ function showSetup(training=false){
  '<label class="check"><input type="checkbox" id="guide-switch" checked> 첫 연대기 도움말</label>')+
  '</div><footer>'+act('title','‹ 메인 메뉴')+act(training?'begin-trial':'begin','강으로 들어가기 <span>›</span>','class="primary"')+'</footer></div></section><div id="overlay"></div><div id="toast" role="status"></div>';
 }
-function saveAuto(){
- if(!s||s.trial)return;
- const snapshot=structuredClone(s);
- saveChain=saveChain.then(async()=>{
+function queueSave(state){
+ const snapshot=structuredClone(state);
+ const next=saveChain.then(async()=>{
   const saved=await updateAuto(snapshot,revision);
-  if(saved){slot=saved;revision=slot.revision;}
-  else notify('다른 창에 더 새 기록이 있습니다. 이 판은 메뉴에서 내보낼 수 있습니다.');
- }).catch(()=>notify('자동 저장을 쓸 수 없습니다. 메뉴에서 내보낼 수 있습니다.'));
+  if(!saved)return '다른 창에 더 새 기록이 있습니다. 이 판은 메뉴에서 내보낼 수 있습니다.';
+  slot=saved;revision=slot.revision;
+  return '';
+ }).catch(()=>'자동 저장을 쓸 수 없습니다. 메뉴에서 내보낼 수 있습니다.');
+ saveChain=next;
+ return next;
+}
+function saveAuto(){
+ if(s&&!s.trial)queueSave(s).then(message=>{if(message)notify(message);});
 }
 function begin(state,learn=false){
- s=state;guide=0;guideActive=learn;panel='';view=s.trial?'flow':'land';selection=s.cities.find(c=>c.owner===s.player)?.id;showGame();audio.scene(true,s.turn<11?0:s.turn<21?1:2);audio.cue('era');
- if(!s.trial)saveAuto();
+ s=state;guide=0;guideActive=learn;panel='';view=s.trial?'flow':'land';selection=s.cities.find(c=>c.owner===s.player)?.id;showGame();audio.scene(!s.ended,s.turn<11?0:s.turn<21?1:2);audio.cue('era');
  if(s.ended)openPanel('result');
+}
+async function beginAndSave(state,learn=false,message=''){
+ const issue=await queueSave(state);
+ begin(state,learn);
+ if(issue||message)notify(issue||message);
 }
 function showGame(){
  clearAtlas();page='game';
@@ -233,8 +242,8 @@ async function use(name){
  switch(name){
  case 'new':showSetup();break;
  case 'training':showSetup(true);break;
- case 'title':if(page==='game')saveAuto();showTitle();refreshSlot();break;
- case 'begin':begin(newGame(setup),document.querySelector('#guide-switch').checked);break;
+ case 'title':showTitle();refreshSlot();break;
+ case 'begin':await beginAndSave(newGame(setup),document.querySelector('#guide-switch').checked);break;
  case 'begin-trial':begin(newGame({trial:document.querySelector('input[name="trial"]:checked').value}));break;
  case 'resume':if(slot&&validSave(slot.state))begin(structuredClone(slot.state));else notify('기록을 읽을 수 없습니다.');break;
  case 'close':closePanel();break;
@@ -246,11 +255,11 @@ async function use(name){
  case 'guide-close':guideActive=false;renderGuide();break;
  case 'guide-next':if(++guide>=tutorial.length)guideActive=false;renderGuide();break;
  case 'save':try{await writeSlot('manual',structuredClone(s));notify('수동 기록을 저장했습니다.');}catch{notify('기록을 저장할 수 없습니다.');}break;
- case 'load':try{const v=await readSlot('manual');if(v&&validSave(v.state))begin(v.state);else notify('수동 기록이 없습니다.');}catch{notify('기록을 읽을 수 없습니다.');}break;
+ case 'load':try{const v=await readSlot('manual');if(v&&validSave(v.state))await beginAndSave(v.state);else notify('수동 기록이 없습니다.');}catch{notify('기록을 읽을 수 없습니다.');}break;
  case 'export':download(s);break;
  case 'import':{
   const input=document.createElement('input');input.type='file';input.accept='.json,application/json';
-  input.onchange=async()=>{try{const file=input.files[0];if(!file||file.size>3_000_000)throw Error();const data=JSON.parse(await file.text());if(data.game!=='tidal-chronicle'||!validSave(data.state))throw Error();begin(data.state);notify('기록을 불러왔습니다.');}catch{notify('유효한 연대기 파일이 아닙니다.');}};
+  input.onchange=async()=>{try{const file=input.files[0];if(!file||file.size>3_000_000)throw Error();const data=JSON.parse(await file.text());if(data.game!=='tidal-chronicle'||!validSave(data.state))throw Error();await beginAndSave(data.state,false,'기록을 불러왔습니다.');}catch{notify('유효한 연대기 파일이 아닙니다.');}};
   input.click();break;
  }
  }
